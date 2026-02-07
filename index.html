@@ -2,9 +2,10 @@
 <html lang="en">
     <head>
         <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
       <!-- <base href="https://scoreboard.compfest.id/resolver/" target="_blank"> -->
         <meta http-equiv="X-UA-Compatible" content="IE=edge">
-        <title>ICPC Indonesia COMPFEST 13 Multi-Provincial Contest</title>
+        <title>TROC Scoreboard Resolver</title>
         <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,400;0,500;0,700;1,400;1,500;1,700&display=swap" rel="stylesheet">
         <link type="text/css" rel="stylesheet" href="./libs/style/bootstrap.min.css">
         <link type="text/css" rel="stylesheet" href="./libs/style/sticky-footer.css">
@@ -15,7 +16,7 @@
         <nav class="navbar navbar-default">
             <div class="container">
                 <div class="navbar-header">
-                    <a class="navbar-brand" href="#">ICPC Indonesia COMPFEST 13 Multi-Provincial Contest</a>
+                    <a class="navbar-brand" href="#">Liga Kompetitif Indonesia Musim #1</a>
                 </div>
                 <div id="navbar" class="navbar-collapse collapse" aria-expanded="false" style="height: 1px;">
                     <!-- <ul class="nav navbar-nav">
@@ -29,18 +30,37 @@
 
         <!-- page content -->
         <div class="rank-list">
-            <div id="rank-{{$index}}" class="rank-list-item clearfix" v-for="team in ranks" track-by="user_id">
-                <div class="rank">{{ team.rank_show }}</div>
+            <div class="rank-list-header clearfix">
+                <div class="rank">#</div>
                 <div class="content">
-                    <div class="name"><strong>{{ users[team.user_id].name }}</strong> ({{ users[team.user_id].members }}) </div>
-                    <div class="name" style="font-size:20px">{{ users[team.user_id].college }}</div>
+                    <div class="name">Contestant</div>
                     <ul class="problems">
-                        <li v-for="n in p_count" class="{{team.problem[n+1]|problemStatus}} p-{{n+1}} item">
-                            <div class="{{team.problem[n+1]|problemStatus}} p-content">{{team.problem[n+1] | submissions}}</div>
+                        <li v-for="n in p_count" class="item header-item">
+                            <div class="p-content">
+                                {{ resolver.problem_aliases[n + 1] || String.fromCharCode(64 + n + 1) }}
+                                <span class="problem-weight">{{ resolver.problem_weights[n + 1] }}</span>
+                            </div>
                         </li>
                     </ul>
                 </div>
-                <div class="penalty">{{ team.penalty | toMinutes }}</div>
+                <div class="penalty">Time</div>
+                <div class="solved">Score</div>
+            </div>
+            <div id="rank-{{$index}}" class="rank-list-item clearfix" v-for="team in ranks" track-by="user_id" v-bind:class="{'top-1': team.rank_show === 1, 'top-2': team.rank_show === 2, 'top-3': team.rank_show === 3, 'top-4': team.rank_show === 4, 'top-5': team.rank_show === 5}">
+                <div class="rank">{{ team.rank_show }}</div>
+                <div class="content">
+                    <div class="name">
+                        <strong>{{ users[team.user_id] ? users[team.user_id].name : 'Unknown' }}</strong>
+                        <span v-if="users[team.user_id] && users[team.user_id].members && users[team.user_id].members.length > 0"> ({{ users[team.user_id].members }})</span>
+                    </div>
+                    <!-- <div class="name" style="font-size:20px">{{ users[team.user_id].college }}</div> -->
+                    <ul class="problems">
+                        <li v-for="n in p_count" class="{{getProblemClass(team, n+1)}} p-{{n+1}} item">
+                            <div class="{{getProblemClass(team, n+1)}} p-content" v-html="team.problem[n+1] | submissions"></div>
+                        </li>
+                    </ul>
+                </div>
+                <div class="penalty">{{ (team.penalty + (team.penalty_minutes || 0)) | toMinutes }}</div>
                 <div class="solved">{{ team.score }}</div>
             </div>
         </div>

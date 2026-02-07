@@ -36,28 +36,76 @@ function vuejs() {
             console.log(op);
             var ranks = vm.$data.ranks;
             var rank_old = ranks[op.old_rank];
+            
+            // Safety check: skip if problem doesn't exist
+            if (!rank_old.problem[op.problem_index]) {
+                vm.$data.op_flag++;
+                vm.$data.op_status = true;
+                return;
+            }
+            
+            // Check if this problem has any more frozen submissions after this reveal
+            var has_more_frozen = false;
+            for (var i = 0; i < ranks.length; i++) {
+                var problem = ranks[i].problem[op.problem_index];
+                if (problem && resolver.status(problem) === 'frozen') {
+                    has_more_frozen = true;
+                    break;
+                }
+            }
+            // If no more frozen submissions for this problem, mark it as revealed
+            if (!has_more_frozen) {
+                vm.$data.revealed_problems[op.problem_index] = true;
+                // Force Vue to update so first-solve highlighting appears
+                vm.$data.revealed_problems = Object.assign({}, vm.$data.revealed_problems);
+                // Force re-render of visible ranks
+                Vue.nextTick(function() {
+                    // Trigger Vue to re-evaluate class bindings
+                    var ranksTemp = vm.$data.ranks.slice();
+                    vm.$data.ranks = ranksTemp;
+                });
+            }
 
             var el_old = $('#rank-' + op.old_rank);
             var el_new = $('#rank-' + op.new_rank);
 
             el_old
-                .find('.p-'+op.problem_index).addClass('uncover')
-                .find('.p-content').addClass('uncover');
+                .find('.p-'+op.problem_index).addClass('uncover');
             if(op.new_rank == op.old_rank){
                 if(vm.$data.op_flag < op_length)
                     var el_old_next = $('#rank-' + op_next.old_rank);
                 setTimeout(function(){ 
                     if(op.new_verdict == 'AC'){
-                        rank_old.score += 1;
-                        rank_old.penalty += op.new_penalty;
+                        var problem_points = resolver.problem_weights[op.problem_index] || 1;
+                        rank_old.score += problem_points;
+                        // Update penalty to latest AC time if this is later
+                        var ac_time = rank_old.problem[op.problem_index].ac_penalty || 0;
+                        if (ac_time > rank_old.penalty) {
+                            rank_old.penalty = ac_time;
+                        }
                         rank_old.problem[op.problem_index].old_penalty = op.new_penalty;
+                        
+                        // ONLY add penalty minutes for problems revealed as AC (never for unsolved problems)
+                        // old_verdict != 'AC' means penalty wasn't counted before freeze
+                        if (op.old_verdict != 'AC') {
+                            var failed_attempts = op.new_submissions - 1;
+                            if (!rank_old.penalty_minutes) rank_old.penalty_minutes = 0;
+                            rank_old.penalty_minutes += failed_attempts * 10 * 60;
+                        }
+                        
+                        // Add floating score animation
+                        var scorePopup = $('<div class="score-popup">+' + problem_points + '</div>');
+                        el_old.css('position', 'relative').append(scorePopup);
+                        setTimeout(function() {
+                            scorePopup.remove();
+                        }, 1500);
                     }
                     rank_old.problem[op.problem_index].old_verdict = op.new_verdict;
                     rank_old.problem[op.problem_index].new_verdict = "NA";
                     
                     //if(op.new_submissions > 0) {
                     if(op.new_verdict == 'AC'){
-                        rank_old.problem[op.problem_index].old_submissions = op.new_submissions;
+                        rank_old.problem[op.problem_index].old_submissions += op.frozen_submissions;
                         rank_old.problem[op.problem_index].frozen_submissions = 0;
                         rank_old.problem[op.problem_index].new_submissions = 0;
                     }
@@ -68,8 +116,7 @@ function vuejs() {
                     }
                     Vue.nextTick(function(){
                         el_old
-                            .find('.p-'+op.problem_index).addClass('uncover')
-                            .find('.p-content').removeClass('uncover');
+                            .find('.p-'+op.problem_index).addClass('uncover');
                     });
                         
                     setTimeout(function(){
@@ -80,6 +127,15 @@ function vuejs() {
                         // vm.scrollToTop(op.old_rank, op_next.old_rank);
                         vm.$data.op_flag += 1;
                         vm.$data.op_status = true;
+                        
+                        // Scroll to top when all operations are complete
+                        if(vm.$data.op_flag >= op_length) {
+                            setTimeout(function() {
+                                $('html, body').animate({
+                                    scrollTop: 0
+                                }, 2000);
+                            }, 1000);
+                        }
                     }, FLAHING_TIME + 100);
                 }, FLAHING_TIME);
             }else{
@@ -101,18 +157,38 @@ function vuejs() {
                     // return function(){
                         // 修改原始数据
                         if(op.new_verdict == 'AC'){
-                            rank_old.score += 1;
+                            var problem_points = resolver.problem_weights[op.problem_index] || 1;
+                            rank_old.score += problem_points;
                             rank_old.rank_show = op.new_rank_show;
                             console.log("new_rank_show" + op.new_rank_show);
-                            rank_old.penalty += op.new_penalty;
+                            // Update penalty to latest AC time if this is later
+                            var ac_time = rank_old.problem[op.problem_index].ac_penalty || 0;
+                            if (ac_time > rank_old.penalty) {
+                                rank_old.penalty = ac_time;
+                            }
                             rank_old.problem[op.problem_index].old_penalty = op.new_penalty;
+                            
+                            // ONLY add penalty minutes for failed submissions if this problem gets AC
+                            // If problem was never AC before freeze (old_verdict != 'AC'), add all failed attempts
+                            if (op.old_verdict != 'AC') {
+                                var failed_attempts = op.new_submissions - 1;
+                                if (!rank_old.penalty_minutes) rank_old.penalty_minutes = 0;
+                                rank_old.penalty_minutes += failed_attempts * 10 * 60;
+                            }
+                            
+                            // Add floating score animation
+                            var scorePopup = $('<div class="score-popup">+' + problem_points + '</div>');
+                            el_old.css('position', 'relative').append(scorePopup);
+                            setTimeout(function() {
+                                scorePopup.remove();
+                            }, 1500);
                         }
                         rank_old.problem[op.problem_index].old_verdict = op.new_verdict;
                         rank_old.problem[op.problem_index].new_verdict = "NA";
                         
                         //if(op.new_submissions > 0) {
                         if(op.new_verdict == 'AC'){
-                            rank_old.problem[op.problem_index].old_submissions = op.new_submissions;
+                            rank_old.problem[op.problem_index].old_submissions += op.frozen_submissions;
                             rank_old.problem[op.problem_index].frozen_submissions = 0;
                             rank_old.problem[op.problem_index].new_submissions = 0;
                         }
@@ -120,14 +196,12 @@ function vuejs() {
                             rank_old.problem[op.problem_index].old_submissions +=  op.frozen_submissions;
                             rank_old.problem[op.problem_index].frozen_submissions = 0;
                             rank_old.problem[op.problem_index].new_submissions = 0;
-                            alert(rank_old.problem[op.problem_index].old_submissions);
                         }
                         //
                         Vue.nextTick(function(){
                             //添加揭晓题目闪动效果
                             el_old
-                                .find('.p-'+op.problem_index).addClass('uncover')
-                                .find('.p-content').removeClass('uncover');
+                                .find('.p-'+op.problem_index).addClass('uncover');
                             //修改排名
                             el_old.find('.rank').text(op.new_rank_show);
                             el_obj.forEach(function(val,i){ 
@@ -166,6 +240,15 @@ function vuejs() {
                                     // vm.scrollToTop(op.old_rank, op.new_rank);
                                     vm.$data.op_flag += 1;
                                     vm.$data.op_status = true;
+                                    
+                                    // Scroll to top when all operations are complete
+                                    if(vm.$data.op_flag >= op_length) {
+                                        setTimeout(function() {
+                                            $('html, body').animate({
+                                                scrollTop: 0
+                                            }, 2000);
+                                        }, 1000);
+                                    }
                                 });
                             });
                         for(var i = 0 ; i<el_obj.length ; ++i) {
@@ -188,7 +271,13 @@ function vuejs() {
     };
     
     Vue.filter('toMinutes', function (value) {
-        return parseInt(value/60);
+        var totalSeconds = parseInt(value);
+        var hours = Math.floor(totalSeconds / 3600);
+        var minutes = Math.floor((totalSeconds % 3600) / 60);
+        var seconds = totalSeconds % 60;
+        return String(hours).padStart(2, '0') + ':' + 
+               String(minutes).padStart(2, '0') + ':' + 
+               String(seconds).padStart(2, '0');
     });
 
     Vue.filter('problemStatus', function (problem) {
@@ -196,15 +285,27 @@ function vuejs() {
     });
     
     Vue.filter('submissions', function (problem) {
+        if (!problem) {
+            return '';
+        }
         var st = resolver.status(problem);
-        if(st == 'ac')
-            return problem.old_submissions + '/' + parseInt(problem.old_penalty / 60);
+        if(st == 'ac') {
+            var failedAttempts = problem.old_submissions - 1;
+            var totalSeconds = parseInt(problem.old_penalty);
+            var hours = Math.floor(totalSeconds / 3600);
+            var minutes = Math.floor((totalSeconds % 3600) / 60);
+            var seconds = totalSeconds % 60;
+            var timeStr = String(hours).padStart(2, '0') + ':' + 
+                         String(minutes).padStart(2, '0') + ':' + 
+                         String(seconds).padStart(2, '0');
+            return '+' + failedAttempts + '<br><span class="submission-time">' + timeStr + '</span>';
+        }
         else if(st == 'frozen')
             return problem.old_submissions + '+' + problem.frozen_submissions;
         else if(st == 'failed')
             return problem.old_submissions;
         else 
-            return 'untouched';
+            return '';
         // todo
     });
 
@@ -220,7 +321,9 @@ function vuejs() {
             ranks: Storage.fetch('ranks'),
             //ranks: resolver.rank_frozen,
             operations: resolver.operations,
-            users: resolver.users
+            users: resolver.users,
+            resolver: resolver,
+            revealed_problems: {} // Track which problems have been fully revealed
         },
 
         ready: function () {
@@ -236,6 +339,21 @@ function vuejs() {
                 var op = this.operations[this.op_flag];
                 this.selected($('#rank-'+op.old_rank), 'add');
             }
+            
+            // Initialize revealed_problems - check which problems have no frozen submissions
+            var revealedProblems = {};
+            for (var i = 1; i <= this.p_count; i++) {
+                var has_frozen = false;
+                for (var j = 0; j < this.ranks.length; j++) {
+                    var problem = this.ranks[j].problem[i];
+                    if (problem && resolver.status(problem) === 'frozen') {
+                        has_frozen = true;
+                        break;
+                    }
+                }
+                revealedProblems[i] = !has_frozen;
+            }
+            this.revealed_problems = revealedProblems;
         },
 
         methods: {
@@ -245,16 +363,142 @@ function vuejs() {
                     window.location.reload();
                 }
             },
+            
+            getProblemClass: function(team, problemIndex) {
+                var problem = team.problem[problemIndex];
+                if (!problem) {
+                    return 'untouched';
+                }
+                var status = resolver.status(problem);
+                
+                // Check for first solve - isFirstSolve now handles both pre-freeze and revealed cases
+                if (status === 'ac') {
+                    var isFirst = resolver.isFirstSolve(team.user_id, problemIndex, this.revealed_problems);
+                    // Debug logging
+                    if (isFirst) {
+                        console.log('First solve found: Problem', problemIndex, 'User', team.user_id, 'Time:', problem.ac_penalty);
+                    }
+                    if (isFirst) {
+                        return 'first-solve';
+                    }
+                }
+                return status;
+            },
+            
+            skipToEnd: function() {
+                // Process all remaining operations instantly
+                while(this.op_flag < this.operations.length) {
+                    var op = this.operations[this.op_flag];
+                    var ranks = this.ranks;
+                    var rank_old = ranks[op.old_rank];
+                    
+                    // Skip if problem doesn't exist (safety check)
+                    if (!rank_old.problem[op.problem_index]) {
+                        this.op_flag += 1;
+                        continue;
+                    }
+                    
+                    // Apply the changes
+                    if(op.new_verdict == 'AC'){
+                        var problem_points = resolver.problem_weights[op.problem_index] || 1;
+                        rank_old.score += problem_points;
+                        // Update penalty to latest AC time if this is later
+                        var ac_time = rank_old.problem[op.problem_index].ac_penalty || 0;
+                        if (ac_time > rank_old.penalty) {
+                            rank_old.penalty = ac_time;
+                        }
+                        rank_old.problem[op.problem_index].old_penalty = op.new_penalty;
+                        
+                        // ONLY add penalty minutes for failed submissions if this problem gets AC
+                        // If problem was never AC before freeze (old_verdict != 'AC'), add all failed attempts
+                        if (op.old_verdict != 'AC') {
+                            var failed_attempts = op.new_submissions - 1;
+                            if (!rank_old.penalty_minutes) rank_old.penalty_minutes = 0;
+                            rank_old.penalty_minutes += failed_attempts * 10 * 60;
+                        }
+                    }
+                    rank_old.problem[op.problem_index].old_verdict = op.new_verdict;
+                    rank_old.problem[op.problem_index].new_verdict = "NA";
+                    
+                    if(op.new_verdict == 'AC'){
+                        rank_old.problem[op.problem_index].old_submissions += op.frozen_submissions;
+                        rank_old.problem[op.problem_index].frozen_submissions = 0;
+                        rank_old.problem[op.problem_index].new_submissions = 0;
+                    }
+                    else {
+                        rank_old.problem[op.problem_index].old_submissions += op.frozen_submissions;
+                        rank_old.problem[op.problem_index].frozen_submissions = 0;
+                        rank_old.problem[op.problem_index].new_submissions = 0;
+                    }
+                    
+                    // Update rank if needed
+                    if(op.new_rank != op.old_rank) {
+                        rank_old.rank_show = op.new_rank_show;
+                        var ranks_tmp = $.extend(true, [], ranks);
+                        var data_old = ranks_tmp[op.old_rank];
+                        
+                        // Update rank_show for displaced teams
+                        for(var i = op.old_rank - 1; i >= op.new_rank; i--){
+                            if (ranks_tmp[i].rank_show !== "*" && data_old.rank_show !== "*") {
+                                ranks_tmp[i].rank_show++;
+                            }
+                            ranks_tmp[i+1] = ranks_tmp[i];
+                        }
+                        ranks_tmp[op.new_rank] = data_old;
+                        this.ranks = ranks_tmp;
+                    }
+                    
+                    this.op_flag += 1;
+                }
+                
+                // Mark all problems as revealed
+                for (var i = 1; i <= this.p_count; i++) {
+                    this.revealed_problems[i] = true;
+                }
+                
+                // Force Vue to update by creating new object reference
+                this.revealed_problems = Object.assign({}, this.revealed_problems);
+                
+                // Force Vue to re-render ranks to update first-solve highlighting
+                // Need to create deep copy to trigger Vue reactivity
+                var self = this;
+                this.$nextTick(function() {
+                    // Force complete re-render by toggling a dummy property
+                    self.ranks = self.ranks.map(function(rank) {
+                        return Object.assign({}, rank);
+                    });
+                    
+                    // Second nextTick to ensure DOM is updated
+                    self.$nextTick(function() {
+                        // Scroll to top
+                        $('html, body').animate({
+                            scrollTop: 0
+                        }, 1000);
+                    });
+                });
+            },
 
             selected: function(el, type){
                 if(type == 'add'){
                     el.addClass('selected');
                     var win_height = $(window).height();
-                    var el_pos = el.position().top;
-                    var offset = el_pos - win_height;
+                    var header_height = 40 + 56; // navbar + rank-list-header (approx)
+                    var available_height = win_height - header_height;
+                    var el_height = el.outerHeight();
+                    var el_pos = el.offset().top;
+                    var current_scroll = $(window).scrollTop();
+                    // Center the element in the available space below the header
+                    var target_scroll = el_pos - header_height - (available_height / 2) + (el_height / 2);
+                    
+                    // Calculate scroll distance to determine animation speed
+                    var scroll_distance = Math.abs(target_scroll - current_scroll);
+                    // Slower scroll if skipping multiple contestants (more visible)
+                    // Base: 1200ms, add 150ms per 100px scrolled (capped at 3000ms)
+                    var scroll_duration = Math.min(1200 + (scroll_distance / 100) * 150, 3000);
+                    
                     $('html, body').animate({
-                        scrollTop: offset+600
-                    }, 800);
+                        scrollTop: target_scroll
+                    }, scroll_duration);
                     // window.scrollTo({
                     //     top: offset+600,
                     //     left: 0,
@@ -281,7 +525,17 @@ function vuejs() {
 }
 
 $.getJSON("contest.json", function(data){
-    var resolver = new Resolver(data.solutions, data.users, data.problem_count);
+    // Check if there's saved state and ask user whether to restore or start fresh
+    var hasSavedState = localStorage.getItem('operation-flag') && parseInt(localStorage.getItem('operation-flag')) > 0;
+    
+    if (hasSavedState) {
+        var restore = confirm('Restore previous resolver state?\n\nClick OK to continue from where you left off.\nClick Cancel to start fresh from the beginning.');
+        if (!restore) {
+            localStorage.clear();
+        }
+    }
+    
+    var resolver = new Resolver(data.solutions, data.users, data.problem_count, data.problem_weights, data.problem_aliases);
     window.resolver = resolver;
     resolver.calcOperations();
     vuejs();
@@ -300,5 +554,31 @@ $.getJSON("contest.json", function(data){
         if(e && e.keyCode == 39 && vm.$data.op_status){ // key right
             Operation.next();
         }
+        if(e && e.keyCode == 32 && vm.$data.op_status){ // spacebar - skip to end
+            e.preventDefault();
+            vm.skipToEnd();
+        }
     };
+    
+    // Detect fullscreen changes
+    function onFullscreenChange() {
+        if (document.fullscreenElement || document.webkitFullscreenElement || 
+            document.mozFullScreenElement || document.msFullscreenElement ||
+            window.innerHeight == screen.height) {
+            document.body.classList.add('fullscreen');
+        } else {
+            document.body.classList.remove('fullscreen');
+        }
+    }
+    
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    document.addEventListener('mozfullscreenchange', onFullscreenChange);
+    document.addEventListener('MSFullscreenChange', onFullscreenChange);
+    
+    // Also check on resize (for F11 fullscreen)
+    window.addEventListener('resize', onFullscreenChange);
+    
+    // Initial check
+    onFullscreenChange();
 });
